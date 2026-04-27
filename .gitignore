@@ -1,0 +1,49 @@
+# 本地代理与工作流状态
+.codex/
+.claude/
+.vscode/
+logs/
+refine-logs/
+
+# LaTeX 编译产物
+*.aux
+*.bbl
+*.bcf
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.lof
+*.lot
+*.nav
+*.out
+*.run.xml
+*.snm
+*.synctex.gz
+*.toc
+*.xdv
+*.spl
+*.abs
+
+# 临时校验 PDF
+Latex/cas-sc-template-check.pdf
+Latex/cas-sc-template-piesn-check.pdf
+Latex/method-draft.pdf
+
+# 第三方参考文献原文不纳入仓库
+/data/
+
+# MATLAB 临时文件
+*.asv
+*.fig
+*.mex*
+*.mlappinstall
+*.mexa64
+*.mexw64
+*.mexmaci64
+*.slxc
+*.slx.r*
+
+# 大型实验输出，可按需用 Git LFS 或发布附件管理
+results/
+*.mat

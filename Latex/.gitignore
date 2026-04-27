@@ -1,0 +1,51 @@
+# Editor and local workspace files
+.claude/
+.vscode/
+
+# MATLAB generated files
+*.asv
+*.fig
+*.mex*
+*.mlappinstall
+*.mexa64
+*.mexw64
+*.mexmaci64
+*.slxc
+*.slx.r*
+
+# LaTeX build artifacts
+*.aux
+*.bbl
+*.bcf
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.lof
+*.lot
+*.nav
+*.out
+*.run.xml
+*.snm
+*.synctex.gz
+*.toc
+*.xdv
+
+# Generated paper outputs in this repo
+/cas-sc-template.pdf
+/cas-sc-template_round0_original.pdf
+/cas-sc-template_round1.pdf
+/cas-sc-template_round2.pdf
+/SMC2026.pdf
+/compile.log
+
+# Local workflow state
+/PAPER_IMPROVEMENT_STATE.json
+/REVIEW_STATE.json
+/refine-logs/
+
+# Large datasets and experiment outputs
+/Code/dataset/
+/Results/
+/Papers/
+/Figs/**/*.mat

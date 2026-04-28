@@ -92,25 +92,27 @@ echo state network \sep conceptor \sep frequency-domain filtering \sep renewable
 
 \maketitle
 
-\section{Method}
+\section{Bayesian method for closed-loop time series modeling}
 \label{sec:method}
 
-This section develops the forecasting model from the same point-estimation and probability-approximation distinction used in Bayesian neural modeling~\citep{Morales2021BayesianInference}. A deterministic neural predictor is useful because it gives a concrete next-state estimate, but by itself it does not represent the conditional distribution of plausible futures. A Bayesian statistical model represents that distribution, but its mean alone can lose the short-horizon phase information carried by a recurrent point predictor. The proposed method therefore embeds Bayesian inference inside the closed-loop ESN rollout: the ESN supplies a local point estimate, the BLR/RFF branch supplies a conditional predictive distribution, and the fused value is fed back as the next state. Figure~\ref{fig:method-fusion} summarizes this Bayesian-embedded closed-loop fusion pipeline.
+This section formulates the proposed probability-informed ESN (PIESN) using the Bayesian data-driven modeling view as a theoretical lens~\citep{Morales2021BayesianInference}. That view separates deterministic point estimation from probability approximation, and it expresses model improvement through the interaction of a prior belief, a likelihood term, and the resulting posterior. We adopt this conceptual structure---the point-estimation/probability-approximation distinction, the prior--likelihood--posterior decomposition, and the role of new evidence in correcting a predictive belief---but adapt its concrete roles to closed-loop dynamical forecasting.
+
+In PIESN, the ESN branch plays the role of the point-estimation model, the BLR/RFF branch plays the role of the probability-approximation model, and Bayesian fusion uses the ESN output as a likelihood-like local observation against the BLR/RFF predictive prior. Unlike sequential Bayesian updating methods that explicitly split historical and recent observations into separate prior and likelihood batches, PIESN does not retrain a parameter posterior during rollout. Instead, each ESN closed-loop prediction provides current trajectory evidence, the BLR/RFF branch provides a regularized predictive distribution, and their fused posterior estimate is fed back to both branches. The probabilistic correction therefore changes the generated trajectory itself rather than post-processing an already completed ESN prediction. Figure~\ref{fig:method-fusion} summarizes this closed-loop Bayesian embedding.
 
 \begin{figure*}[!t]
 \centering
 \includegraphics[width=\textwidth]{Figs/PIESN.png}
-\caption{Overview of the Bayesian-embedded ESN--BLR/RFF closed-loop fusion method. The ESN branch maps the current history to a deterministic point forecast, while the BLR/RFF branch maps a delay embedding to a Bayesian predictive distribution. The horizon-aware fusion gate implements the precision-weighted intuition by shifting from ESN-dominated short-horizon phase tracking toward Bayesian-guided long-horizon shrinkage, and the fused state is fed back to both branches for the next rollout step.}
+\caption{Overview of PIESN as a closed-loop Bayesian embedding. The ESN branch implements point estimation from the current history, while the BLR/RFF branch implements probability approximation over delay features. The horizon-aware fusion gate approximates a precision-weighted posterior update by shifting from ESN-dominated short-horizon phase tracking toward Bayesian-guided long-horizon shrinkage, and the fused state is fed back to both branches for the next rollout step.}
 \label{fig:method-fusion}
 \end{figure*}
 
-\subsection{Point Estimation and Probability Approximation}
+\subsection{Statistical models for closed-loop forecasting}
 
-Consider a discrete-time nonlinear dynamical system observed through a state sequence $\{\mathbf{x}_t\}$. A conventional neural forecaster learns a point map
+Consider a discrete-time nonlinear dynamical system observed through a state sequence $\{\mathbf{x}_t\}$. Let $\mathbf{z}_t$ collect the information available before predicting $\mathbf{x}_{t+1}$, such as the current state, delayed states, or a reservoir summary. A conventional neural forecaster learns a deterministic point map
 \begin{equation}
 \widehat{\mathbf{x}}_{t+1}=g_{\theta}(\mathbf{z}_t),
 \end{equation}
-where $\mathbf{z}_t$ contains the available history. Its training objective is usually an empirical point-estimation loss,
+by minimizing an empirical point-estimation loss,
 \begin{equation}
 \mathcal{L}_{\mathrm{pt}}(\theta)
 =
@@ -120,14 +122,27 @@ where $\mathbf{z}_t$ contains the available history. Its training objective is u
 \right\|_2^2.
 \label{eq:point_loss}
 \end{equation}
-This objective is appropriate for selecting a concrete forecast, but it treats the residual sequence only through squared error. It does not explicitly encode the conditional probability law that generated the next state.
+This objective is sufficient for fitting a concrete next-state value, but it collapses all uncertainty into the residual term. It therefore describes what single output should be returned, not how likely alternative futures are under the same conditioning state. This is the point-estimation side of the Bayesian framing: a strong point estimator may be accurate locally while still lacking a distributional account of how errors should be regularized once its own predictions are recursively reused.
 
-In the probabilistic view, the modeling target is instead the conditional distribution
+The probability-approximation view rewrites the same modeling problem through the conditional distribution
 \begin{equation}
 p(\mathbf{x}_{t+1}\mid \mathbf{z}_t,\mathcal{D}),
 \label{eq:conditional_target}
 \end{equation}
-where $\mathcal{D}$ denotes the training trajectory. The optimal point prediction under squared loss is the conditional mean,
+where $\mathcal{D}$ denotes the training trajectory. The expected squared error then factors through the joint law $p(\mathbf{z}_t,\mathbf{x}_{t+1})=p(\mathbf{z}_t)p(\mathbf{x}_{t+1}\mid\mathbf{z}_t)$:
+\begin{equation}
+\mathbb{E}\!\left[
+\left\|\mathbf{x}_{t+1}-g_{\theta}(\mathbf{z}_t)\right\|_2^2
+\right]
+=
+\mathbb{E}_{\mathbf{z}_t}
+\mathbb{E}_{\mathbf{x}_{t+1}\mid\mathbf{z}_t}
+\left[
+\left\|\mathbf{x}_{t+1}-g_{\theta}(\mathbf{z}_t)\right\|_2^2
+\right].
+\label{eq:probability_loss}
+\end{equation}
+The optimal point prediction under squared loss is the conditional mean,
 \begin{equation}
 \widehat{\mathbf{x}}_{t+1}^{\star}
 =
@@ -135,7 +150,9 @@ where $\mathcal{D}$ denotes the training trajectory. The optimal point predictio
 \mathbf{x}_{t+1}\mid \mathbf{z}_t,\mathcal{D}
 \right],
 \end{equation}
-but the full distribution also carries dispersion information that is useful in closed-loop forecasting. For a parameter vector $\boldsymbol{\theta}_B$ of a statistical dynamics model, Bayes' rule gives
+but the full distribution also carries dispersion information that becomes important when predictions are recursively fed back. Thus the method must solve two coupled tasks: learn a point estimator that tracks the local phase of the dynamics, and learn a probability approximation that regularizes the rollout toward plausible regions of the attractor.
+
+For a parameter vector $\boldsymbol{\theta}_B$ of a statistical dynamics model, Bayes' rule gives
 \begin{equation}
 p(\boldsymbol{\theta}_B\mid\mathcal{D})
 \propto
@@ -143,19 +160,15 @@ p(\mathcal{D}\mid\boldsymbol{\theta}_B)
 p(\boldsymbol{\theta}_B),
 \label{eq:bayes_parameter_update}
 \end{equation}
-so the posterior combines a prior belief about plausible dynamics with the likelihood induced by observed data. The method below uses this posterior distribution as a Bayesian embedding around an ESN point predictor: the ESN output is not discarded, but is interpreted as a high-resolution local observation that is fused with a regularized probabilistic dynamics model.
+so the posterior combines a prior belief about plausible dynamics with the likelihood induced by observed data. This prior--likelihood--posterior decomposition is used here as a modeling template rather than as the same training algorithm as in sequential Bayesian data updating. PIESN implements the template around an ESN point predictor: the Bayesian branch supplies a regularized conditional distribution learned from the training trajectory, while the ESN supplies high-resolution local evidence during closed-loop rollout. The resulting posterior correction is therefore driven by the current forecast state, not by a separate historical/recent data split.
 
-\subsection{Closed-Loop Prediction Setup}
-
-Let $\mathbf{x}_t\in\mathbb{R}^{d}$ denote the normalized state of a dynamical system at time $t$. Given a training trajectory $\mathcal{D}=\{\mathbf{x}_1,\ldots,\mathbf{x}_{T}\}$, the task is to generate a closed-loop $H$-step forecast
+For the concrete forecasting task, let $\mathbf{x}_t\in\mathbb{R}^{d}$ denote the normalized state at time $t$. Given a training trajectory $\mathcal{D}=\{\mathbf{x}_1,\ldots,\mathbf{x}_{T}\}$, PIESN generates a closed-loop $H$-step forecast
 \begin{equation}
 \widehat{\mathbf{x}}_{T+1:T+H}
 =
 \left\{\widehat{\mathbf{x}}_{T+1},\ldots,\widehat{\mathbf{x}}_{T+H}\right\},
 \end{equation}
-where each predicted state is recursively fed back as part of the next input. This setting is more demanding than one-step teacher-forced prediction, because an early forecast error changes the future conditioning state. In chaotic systems this can rapidly turn a locally accurate predictor into a poor long-horizon trajectory generator.
-
-The proposed model therefore treats multi-step prediction as a closed-loop aggregation problem between two imperfect sources of information. The ESN provides a point forecast
+where each predicted state is recursively fed back as part of the next input. PIESN therefore treats multi-step prediction as a closed-loop Bayesian aggregation problem between the two modeling senses above. The ESN provides a point forecast
 \begin{equation}
 \widehat{\mathbf{x}}_{t+1}^{E}=f_E(\mathcal{H}_t),
 \end{equation}
@@ -163,11 +176,11 @@ where $\mathcal{H}_t$ is the current history encoded by the reservoir. The Bayes
 \begin{equation}
  p(\mathbf{x}_{t+1}\mid \mathbf{d}_t,\mathcal{D}),
 \end{equation}
-where $\mathbf{d}_t$ is a finite delay vector. The central design question is how to combine a short-horizon point predictor with a distributional long-horizon prior without destroying the phase accuracy of the ESN at early steps.
+where $\mathbf{d}_t$ is a finite delay vector. The central design question is how to combine a short-horizon point estimator with a distributional long-horizon prior without destroying the phase accuracy that makes the ESN useful at early steps.
 
-\subsection{Deterministic ESN Point Predictor}
+\subsection{ESN point-estimation model}
 
-The ESN follows the standard reservoir-computing construction~\citep{Jaeger2004,Lukosevicius2009}. For an input $\mathbf{u}_t\in\mathbb{R}^{d}$, the reservoir state $\mathbf{r}_t\in\mathbb{R}^{n_r}$ is updated as
+The ESN is the point-estimation component of PIESN. It is kept as a low-cost deterministic backbone following the standard reservoir-computing construction~\citep{Jaeger2004,Lukosevicius2009}. For an input $\mathbf{u}_t\in\mathbb{R}^{d}$, the reservoir state $\mathbf{r}_t\in\mathbb{R}^{n_r}$ is updated as
 \begin{equation}
 \mathbf{r}_t
 =
@@ -193,7 +206,7 @@ where $\ell$ is the leak rate, $\mathbf{W}_{\mathrm{in}}$ is the input projectio
 =
 \left[\mathbf{x}_{t_1+1},\mathbf{x}_{t_2+1},\ldots,\mathbf{x}_{t_M+1}\right].
 \end{equation}
-The linear readout is trained by ridge regression,
+The linear readout is trained by ridge regression, which is the ESN counterpart of minimizing the point-estimation loss in Eq.~\eqref{eq:point_loss}:
 \begin{equation}
 \mathbf{W}_{\mathrm{out}}
 =
@@ -217,7 +230,7 @@ During inference, the model is run in closed loop:
 \mathbf{u}_{t+1}=\widehat{\mathbf{x}}_{t+1}^{E}.
 \end{equation}
 
-The strength of this predictor is local. If the true flow is $\mathbf{x}_{t+1}=F(\mathbf{x}_t)$ and the ESN approximates it well near the observed trajectory, then
+The strength of this point estimator is local phase tracking. If the true flow is $\mathbf{x}_{t+1}=F(\mathbf{x}_t)$ and the ESN approximates it well near the observed trajectory, then
 \begin{equation}
 \widehat{\mathbf{x}}_{t+1}^{E}=F(\mathbf{x}_t)+\boldsymbol{\epsilon}_t^{E}
 \end{equation}
@@ -227,9 +240,9 @@ with a small one-step residual. In closed loop, however, the error approximately
 \end{equation}
 where $\mathbf{J}_t$ is the local Jacobian of the closed-loop predictor. Thus even a low-bias one-step ESN may accumulate phase error and drift away from the attractor over longer horizons. The ESN output is therefore treated as a high-confidence short-horizon observation, not as a complete long-horizon uncertainty model.
 
-\subsection{Bayesian RFF Auxiliary Dynamics}
+\subsection{Bayesian RFF model}
 
-The auxiliary model uses a delay vector
+The Bayesian branch is the probability-approximation component. It uses a delay vector
 \begin{equation}
 \mathbf{d}_t
 =
@@ -241,7 +254,7 @@ The auxiliary model uses a delay vector
 \right]^{\top}
 \in\mathbb{R}^{d(p+1)}.
 \end{equation}
-Random Fourier features approximate a shift-invariant kernel map~\citep{Rahimi2007}. With $D_{\mathrm{rff}}$ features, the implemented feature map is
+Random Fourier features approximate a shift-invariant kernel map~\citep{Rahimi2007}, giving a finite-dimensional Bayesian linear model over nonlinear delay features. This replaces the generic statistical model $p(\boldsymbol{\theta}_B)$ in Eq.~\eqref{eq:bayes_parameter_update} with a conjugate BLR model whose parameters are updated analytically. With $D_{\mathrm{rff}}$ features, the implemented feature map is
 \begin{equation}
 \boldsymbol{\phi}(\mathbf{d}_t)
 =
@@ -261,7 +274,7 @@ where $\boldsymbol{\Omega}_{ij}\sim\mathcal{N}(0,\sigma_k^{-2})$ and $b_i\sim\ma
 \qquad
 \xi_{t,j}\sim\mathcal{N}(0,\beta^{-1}).
 \end{equation}
-Let $\boldsymbol{\Phi}=[\boldsymbol{\phi}(\mathbf{d}_{t_1}),\ldots,\boldsymbol{\phi}(\mathbf{d}_{t_M})]$ be the feature matrix and let $\mathbf{y}_j$ be the row vector of training targets for dimension $j$. The posterior is Gaussian,
+Let $\boldsymbol{\Phi}=[\boldsymbol{\phi}(\mathbf{d}_{t_1}),\ldots,\boldsymbol{\phi}(\mathbf{d}_{t_M})]$ be the feature matrix and let $\mathbf{y}_j$ be the row vector of training targets for dimension $j$. The prior precision $\alpha$ encodes weight shrinkage, while the likelihood precision $\beta$ encodes observation noise. The posterior is Gaussian,
 \begin{equation}
 \mathbf{S}_N
 =
@@ -285,15 +298,15 @@ The predictive mean and variance for one dimension are
 \mathbf{S}_N
 \boldsymbol{\phi}(\mathbf{d}_t).
 \end{equation}
-In matrix form, this defines an auxiliary distribution
+In matrix form, this defines the auxiliary predictive distribution
 \begin{equation}
 \mathbf{x}_{t+1}\mid \mathbf{d}_t,\mathcal{D}
 \sim
 \mathcal{N}(\boldsymbol{\mu}_{t+1}^{B},\boldsymbol{\Sigma}_{t+1}^{B}),
 \end{equation}
-where the implementation uses independent output heads sharing the same feature posterior covariance.
+where the implementation uses independent output heads sharing the same feature posterior covariance. This distribution is not used as a standalone replacement for the ESN; it is the probabilistic component that will be corrected by the ESN-derived likelihood in the fusion step.
 
-For trajectory visualization and uncertainty propagation, the code samples posterior weights by Cholesky factorization,
+For trajectory visualization and uncertainty propagation, posterior weights are sampled by Cholesky factorization,
 \begin{equation}
 \mathbf{w}_{j}^{(k)}
 =
@@ -303,11 +316,13 @@ For trajectory visualization and uncertainty propagation, the code samples poste
 \qquad
 \boldsymbol{\eta}_{j}^{(k)}\sim\mathcal{N}(\mathbf{0},\mathbf{I}).
 \end{equation}
-Each sampled weight matrix then generates a deterministic rollout. This preserves the lightweight nature of BLR/RFF while exposing posterior trajectory spread.
+Each sampled weight matrix generates one deterministic rollout conditional on that sample. This preserves the lightweight nature of BLR/RFF while exposing posterior trajectory spread.
 
-\subsection{Bayesian Embedding Interpretation of ESN--BLR Fusion}
+\subsection{Bayes' theorem for closed-loop fusion}
 
-The fusion rule embeds the deterministic ESN estimate into the Bayesian update instead of treating the two branches as independent post-processing tools. Suppose the ESN point forecast is a noisy observation of the next state,
+The fusion rule instantiates the prior--likelihood--posterior logic at the prediction level. The BLR/RFF branch defines the prior predictive distribution over the next state, while the deterministic ESN forecast is treated as a likelihood-like observation supplied by the current closed-loop trajectory. Probability modeling supplies a regularized predictive belief, and newly generated trajectory evidence corrects that belief before the next feedback step. Thus the deterministic ESN estimate is embedded into the Bayesian update instead of being averaged after the fact.
+
+Suppose the ESN point forecast is a noisy observation of the next state,
 \begin{equation}
 \widehat{\mathbf{x}}_{t+1}^{E}
 =
@@ -359,18 +374,14 @@ For a scalar output, this reduces to
 =
 \frac{(\sigma_{t+1}^{B})^2}{(\sigma_t^{E})^2+(\sigma_{t+1}^{B})^2}.
 \end{equation}
-Thus the ESN dominates when its effective variance is small, while the Bayesian model contributes more as ESN closed-loop uncertainty grows. This precisely matches the intended division of labor: short-horizon ESN-dominated phase tracking and long-horizon Bayesian shrinkage toward a regularized global dynamics model.
-
-\subsection{Implemented Horizon-Aware Closed-Loop Fusion}
-
-The present code implements the above principle through a scalar horizon-aware gate. Instead of explicitly estimating $\boldsymbol{\Sigma}_{t}^{E}$ at every rollout step, the ESN trust weight is parameterized as
+This scalar form gives the ideal precision-weighted interpretation: the ESN dominates when its effective variance is small, while the Bayesian branch contributes more as ESN closed-loop uncertainty grows. In the implementation, this rule is used as a modeling guide rather than as a requirement to estimate a full ESN covariance online. Forecast horizon serves as the observable proxy for ESN reliability, so the trust weight is parameterized as
 \begin{equation}
 \alpha_h
 =
 \exp\!\left(-\frac{h\Delta t}{\tau}\right),
 \qquad h=1,\ldots,H,
 \end{equation}
-where $\Delta t$ is the sampling interval and $\tau$ controls how quickly the rollout shifts from ESN-dominated prediction to Bayesian-kernel compensation. This gate is a practical surrogate for the empirical fact that ESN closed-loop error variance tends to increase with horizon.
+where $\Delta t$ is the sampling interval and $\tau$ controls how quickly the rollout shifts from ESN-dominated prediction to Bayesian-kernel compensation. This gate approximates the precision-weighted update without estimating $\boldsymbol{\Sigma}_{t}^{E}$ at every step. No additional Bayesian retraining is performed during rollout; the update is a predictive-state correction that uses the current ESN forecast as evidence and immediately feeds the fused posterior state forward.
 
 For posterior sample $k$ at horizon $h$, the ESN and BLR/RFF branches produce
 \begin{equation}
@@ -409,7 +420,7 @@ The key implementation detail is feedback consistency:
 \ldots
 \right]^{\top}.
 \end{equation}
-Therefore the compensation changes the generated trajectory itself rather than post-processing a completed ESN rollout. The posterior ensemble is summarized by
+This feedback consistency is the key difference from output-level ensembling: the compensation changes the generated trajectory itself rather than post-processing a completed ESN rollout. The posterior ensemble is summarized by
 \begin{equation}
 \overline{\mathbf{x}}_{T+h}^{F}
 =
@@ -419,7 +430,7 @@ Therefore the compensation changes the generated trajectory itself rather than p
 =
 \operatorname{std}_{k}\left(\widehat{\mathbf{x}}_{T+h}^{F,(k)}\right),
 \end{equation}
-while the deterministic main trajectory reported in the code uses the BLR/RFF posterior mean $\mathbf{M}_N\boldsymbol{\phi}(\mathbf{d}_t)$ in place of sampled weights. The method thus yields three complementary outputs: a closed-loop fused main trajectory, an ensemble mean, and a posterior trajectory spread.
+while the deterministic main trajectory uses the BLR/RFF posterior mean $\boldsymbol{\mu}_{T+h}^{B}$ in place of sampled weights. The method thus yields three complementary outputs: a closed-loop fused main trajectory, an ensemble mean, and a posterior trajectory spread.
 
 %% Loading bibliography style file
 \bibliographystyle{unsrtnat}
